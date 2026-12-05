@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import Button from '../components/Button'
-import ComparisonBarChart from '../components/ComparisonBarChart'
-import ComparisonTable from '../components/ComparisonTable'
-import ComparisonWaterfall from '../components/ComparisonWaterfall'
-import DnsComparisonChart from '../components/DnsComparisonChart'
-import TcpComparisonChart from '../components/TcpComparisonChart'
-import ErrorMessage from '../components/ErrorMessage'
-import TextInput from '../components/TextInput'
+import ErrorPanel from '../components/ErrorPanel'
+import { Lane, LaneStack } from '../components/Lanes'
+import ResultsTable from '../components/compare/ResultsTable'
+import TargetsCard from '../components/compare/TargetsCard'
+import TimingCompare from '../components/compare/TimingCompare'
+import { indexLabel } from '../components/compare/shared'
+import { PageNote, SectionHeader } from '../components/primitives'
+import { hostOf, normalizeCompareResult, observedStamp } from '../lib/trace'
 import { AnalysisError } from '../services/analyzeService'
 import { compareUrls } from '../services/compareService'
 import { friendlyHeadline } from '../utils/errorMessages'
@@ -22,29 +22,64 @@ const STATUS = {
 const MIN_URLS = 2
 const MAX_URLS = 5
 
+function addValidationMessage(trimmed, urls) {
+  const base = urlValidationMessage(trimmed)
+  if (base) return base === 'Enter a URL to analyze.' ? 'Enter a URL to add.' : base
+  if (urls.includes(trimmed)) return 'That URL is already in the list.'
+  return null
+}
+
+function ComparingState({ urls }) {
+  return (
+    <section className="flex flex-col gap-5" aria-live="polite" aria-busy="true">
+      <SectionHeader index="01" title="Results" meta={`tracing ${urls.length} URLs side by side`} />
+      <div className="relative border border-line bg-card px-6 py-5">
+        <LaneStack ticks={[0, 1, 2, 3, 4]} max={4} labelWidth="14rem" gutter="1rem">
+          {urls.map((u, i) => (
+            <Lane
+              key={u}
+              className="h-9"
+              label={
+                <span className="normal-case">
+                  <span className="mr-2 text-muted">{indexLabel(i)}</span>
+                  {hostOf(u)}
+                </span>
+              }
+            />
+          ))}
+        </LaneStack>
+        <div className="pointer-events-none absolute inset-y-5 left-[calc(14rem+1.5rem)] right-10" aria-hidden="true">
+          <span className="animate-sweep absolute inset-y-0 w-0.5 bg-accent shadow-[0_0_0_5px_rgb(229_104_58/0.14)]" />
+        </div>
+      </div>
+      <PageNote>
+        Every URL runs at once on the same server; the results arrive together. A slow host can hold
+        the whole comparison for up to about 15 seconds.
+      </PageNote>
+    </section>
+  )
+}
+
 function ComparePage() {
   const [urls, setUrls] = useState([])
   const [urlInput, setUrlInput] = useState('')
   const [touched, setTouched] = useState(false)
   const [status, setStatus] = useState(STATUS.IDLE)
-  const [results, setResults] = useState(null)
+  const [traces, setTraces] = useState(null)
+  const [observedAt, setObservedAt] = useState(null)
   const [error, setError] = useState(null)
-  const [completedUrls, setCompletedUrls] = useState([])
 
   const isLoading = status === STATUS.LOADING
   const trimmedInput = urlInput.trim()
   const atMaxUrls = urls.length >= MAX_URLS
-  const inputValidationMessage = touched && !atMaxUrls ? urlValidationMessage(trimmedInput) : null
+  const validationMessage =
+    touched && !atMaxUrls && trimmedInput.length > 0 ? addValidationMessage(trimmedInput, urls) : null
 
   function handleAddUrl(e) {
     e.preventDefault()
-    if (atMaxUrls || isLoading) {
-      return
-    }
+    if (atMaxUrls || isLoading) return
     setTouched(true)
-    if (urlValidationMessage(trimmedInput)) {
-      return
-    }
+    if (addValidationMessage(trimmedInput, urls)) return
     setUrls((current) => [...current, trimmedInput])
     setUrlInput('')
     setTouched(false)
@@ -55,134 +90,92 @@ function ComparePage() {
   }
 
   async function handleCompare() {
-    if (urls.length < MIN_URLS || isLoading) {
-      return
-    }
+    if (urls.length < MIN_URLS || isLoading) return
 
     setStatus(STATUS.LOADING)
     setError(null)
     setTouched(false)
 
     try {
-      const data = await compareUrls(urls)
-      setResults(data)
+      const results = await compareUrls(urls)
+      setTraces(results.map(normalizeCompareResult))
+      setObservedAt(new Date())
       setStatus(STATUS.SUCCESS)
     } catch (err) {
       const errorCode = err instanceof AnalysisError ? err.errorCode : null
-      setError({ headline: friendlyHeadline(errorCode, err.message), message: err.message })
+      setError({
+        headline: friendlyHeadline(errorCode, err.message),
+        message: err.message,
+        errorCode,
+        status: err instanceof AnalysisError ? err.status : null,
+      })
       setStatus(STATUS.ERROR)
     }
   }
 
+  const failed = traces?.filter((t) => !t.ok).length ?? 0
+  const answered = (traces?.length ?? 0) - failed
+
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-8 px-4 py-16">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-3xl font-semibold text-slate-900">Compare URLs</h1>
-        <p className="text-slate-600">
-          Add 2 to 5 public HTTP or HTTPS URLs to compare their observed request performance.
-        </p>
-      </header>
+    <main className="mx-auto flex max-w-6xl flex-col gap-14 px-4 py-14 sm:px-6">
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,22rem)_1fr] lg:gap-14">
+        <header className="flex flex-col gap-5">
+          <h1 className="text-[clamp(2.25rem,4.5vw,3rem)] font-bold leading-[1.02] tracking-[-0.035em]">
+            Trace up to five URLs at once.
+          </h1>
+          <p className="text-[17px] leading-relaxed text-muted">
+            They run side by side on the same server. A URL that fails keeps its row and its error —
+            the rest still report.
+          </p>
+        </header>
 
-      <div className="flex flex-col gap-2">
-        <form className="flex flex-col gap-3 sm:flex-row" onSubmit={handleAddUrl}>
-          <TextInput
-            type="url"
-            placeholder="https://example.com"
-            value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
-            onBlur={() => setTouched(true)}
-            onClear={() => setUrlInput('')}
-            disabled={isLoading || atMaxUrls}
-            invalid={Boolean(inputValidationMessage)}
-            aria-invalid={Boolean(inputValidationMessage)}
-          />
-          <Button type="submit" disabled={isLoading || atMaxUrls}>
-            Add URL
-          </Button>
-        </form>
-        {atMaxUrls ? (
-          <p className="text-xs text-slate-500">Maximum of {MAX_URLS} URLs reached.</p>
-        ) : (
-          inputValidationMessage && <p className="text-xs text-red-600">{inputValidationMessage}</p>
-        )}
+        <TargetsCard
+          urls={urls}
+          maxUrls={MAX_URLS}
+          minUrls={MIN_URLS}
+          input={urlInput}
+          onInputChange={(e) => setUrlInput(e.target.value)}
+          onInputBlur={() => setTouched(true)}
+          onInputClear={() => {
+            setUrlInput('')
+            setTouched(false)
+          }}
+          validationMessage={validationMessage}
+          onAdd={handleAddUrl}
+          onRemove={handleRemoveUrl}
+          onCompare={handleCompare}
+          isLoading={isLoading}
+        />
       </div>
 
-      {urls.length > 0 && (
-        <ul className="flex flex-col gap-2">
-          {urls.map((u) => (
-            <li
-              key={u}
-              className="flex items-center justify-between gap-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800"
-            >
-              <span className="break-all">{u}</span>
-              <button
-                type="button"
-                onClick={() => handleRemoveUrl(u)}
-                disabled={isLoading}
-                aria-label={`Remove ${u}`}
-                className="shrink-0 text-slate-400 hover:text-slate-600"
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex flex-col gap-2">
-        <Button
-          type="button"
-          onClick={handleCompare}
-          disabled={isLoading || urls.length < MIN_URLS}
-        >
-          {isLoading ? 'Comparing…' : 'Compare'}
-        </Button>
-        {urls.length > 0 && urls.length < MIN_URLS && (
-          <p className="text-xs text-slate-500">Add at least {MIN_URLS} URLs to compare.</p>
-        )}
-      </div>
-
-      {status === STATUS.IDLE && urls.length === 0 && (
-        <section className="flex flex-col items-center gap-4 rounded-md border border-slate-200 border-dashed bg-slate-50 p-12 text-center">
-          <div className="text-sm text-slate-600">
-            <h2 className="text-base font-semibold text-slate-900 mb-2">Compare Network Performance</h2>
-            <p>Add 2–5 URLs to begin analyzing their observed request timing.</p>
-          </div>
-        </section>
-      )}
-
-      {status === STATUS.LOADING && (
-        <section className="flex flex-col gap-3 rounded-md border border-slate-200 bg-white p-6">
-          <div className="flex items-center gap-3 text-sm text-slate-600">
-            <span
-              className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600"
-              role="status"
-              aria-label="Comparing"
-            />
-            <span>Analyzing {urls.length} URLs — each runs a real HTTP request.</span>
-          </div>
-          <div className="flex flex-col gap-2 text-xs">
-            {urls.map((url) => (
-              <div key={url} className="flex items-center gap-2 text-slate-600">
-                <span className="text-indigo-600">⟳</span>
-                <span className="truncate">{url}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      {isLoading && <ComparingState urls={urls} />}
 
       {status === STATUS.ERROR && error && (
-        <ErrorMessage headline={error.headline} message={error.message} />
+        <ErrorPanel
+          headline={error.headline}
+          message={error.message}
+          errorCode={error.errorCode}
+          status={error.status}
+        />
       )}
 
-      {status === STATUS.SUCCESS && results && (
+      {status === STATUS.SUCCESS && traces && (
         <>
-          <ComparisonTable results={results} />
-          <ComparisonWaterfall results={results} />
-          <DnsComparisonChart results={results} />
-          <TcpComparisonChart results={results} />
-          <ComparisonBarChart results={results} />
+          <section className="flex flex-col gap-5">
+            <SectionHeader
+              index="01"
+              title="Results"
+              meta={`observed ${observedStamp(observedAt)} · ${answered} answered · ${failed} failed`}
+            />
+            <ResultsTable traces={traces} />
+          </section>
+
+          <TimingCompare key={observedAt.getTime()} traces={traces} />
+
+          <PageNote>
+            Single observation per URL, taken at the same moment from the same place. Differences this
+            small can flip on the next run.
+          </PageNote>
         </>
       )}
     </main>
