@@ -1,1 +1,67 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-paper: #f2f1ed;
+  --color-card: #faf9f6;
+  --color-sunk: #ecebe6;
+  --color-line: #e4e2dc;
+  --color-rule: #3b3b3a;
+  --color-ink: #17181a;
+  --color-ink-soft: #5b5f66;
+  --color-muted: #64625d;
+  --color-faint: #9a9892;
+
+  --color-dns: #a9b7e6;
+  --color-tcp: #5877d3;
+  --color-tls: #233e8c;
+  --color-ttfb: #e5683a;
+  --color-dl: #9b3a12;
+  --color-accent: #e5683a;
+
+  --color-ok: #1e7b45;
+  --color-warn: #b7791f;
+  --color-bad: #b42318;
+  --color-bad-strong: #b3261e;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    background-color: var(--color-paper);
+    background-image:
+      linear-gradient(to right, rgb(23 24 26 / 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(23 24 26 / 0.035) 1px, transparent 1px);
+    background-size: 24px 24px;
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+}
+
+/* Loading sweep across the lanes. */
+@keyframes sweep {
+  from { left: 0%; }
+  to { left: 100%; }
+}
+.animate-sweep {
+  animation: sweep 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-sweep {
+    animation: none;
+    left: 8%;
+  }
+}
+
+/* Hatched "no data" swatch. */
+.hatch-bad {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--color-bad) 0 1.5px,
+    transparent 1.5px 4px
+  );
+}
