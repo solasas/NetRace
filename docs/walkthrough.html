@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Netrace Walkthrough</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+:root {
+  --paper: #f2f1ed; --card: #faf9f6; --sunk: #ecebe6; --line: #e4e2dc; --rule: #3b3b3a;
+  --ink: #17181a; --ink-soft: #5b5f66; --muted: #64625d; --faint: #9a9892;
+  --dns: #a9b7e6; --tcp: #5877d3; --tls: #233e8c; --ttfb: #e5683a; --dl: #9b3a12;
+  --ok: #1e7b45; --bad: #b42318; --bad-strong: #b3261e;
+  --sans: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font-family: var(--sans); color: var(--ink); background: var(--paper);
+  background-image: linear-gradient(to right, rgb(23 24 26 / .035) 1px, transparent 1px),
+                    linear-gradient(to bottom, rgb(23 24 26 / .035) 1px, transparent 1px);
+  background-size: 24px 24px; -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+.mono { font-family: var(--mono); }
+.muted { color: var(--muted); }
+
+/* ---------- Shell ---------- */
+.shell { max-width: 1320px; margin: 0 auto; padding: 28px 16px 40px; display: grid; gap: 24px;
+  grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1080px) { .shell { grid-template-columns: 340px minmax(0, 1fr); align-items: start; } }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand b { font-family: var(--mono); font-size: 17px; }
+.brand span { font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+
+.guide { display: flex; flex-direction: column; gap: 18px; }
+@media (min-width: 1080px) { .guide { position: sticky; top: 24px; } }
+.guide-card { background: var(--ink); color: #fff; padding: 26px; display: flex; flex-direction: column; gap: 14px; min-height: 300px; }
+.step-count { font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: rgb(255 255 255 / .6); }
+.step-title { font-size: 26px; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; margin: 0; }
+.step-body { font-size: 15px; line-height: 1.6; color: rgb(255 255 255 / .82); margin: 0; }
+.step-body code { font-family: var(--mono); font-size: 13px; color: #fff; background: rgb(255 255 255 / .1); padding: 1px 5px; }
+.progress { height: 3px; background: rgb(255 255 255 / .12); margin-top: auto; }
+.progress i { display: block; height: 100%; background: var(--ttfb); transition: width .3s; }
+.controls { display: flex; gap: 8px; }
+.btn { height: 44px; padding: 0 16px; border: 1.5px solid var(--ink); background: var(--card); font-weight: 600; font-size: 14px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.btn:hover { background: #fff; }
+.btn.primary { background: var(--ink); color: #fff; }
+.btn.primary:hover { background: #000; }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn:focus-visible, .dot:focus-visible { outline: 2px solid var(--ttfb); outline-offset: 2px; }
+.grow { flex: 1; }
+.dots { display: flex; flex-wrap: wrap; gap: 6px; }
+.dot { width: 22px; height: 6px; border: 0; padding: 0; background: var(--line); }
+.dot.done { background: var(--faint); }
+.dot.on { background: var(--ttfb); }
+.hint { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+/* ---------- Browser frame ---------- */
+.frame { border: 1.5px solid var(--ink); background: var(--paper); box-shadow: 0 18px 40px -24px rgb(0 0 0 / .35); min-width: 0; }
+.chrome { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1.5px solid var(--ink); background: var(--card); }
+.chrome .lights { display: flex; gap: 6px; }
+.chrome .lights i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.chrome .addr { flex: 1; font-family: var(--mono); font-size: 12px; color: var(--muted); background: var(--paper); border: 1px solid var(--line); padding: 5px 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.viewport { height: min(78vh, 820px); overflow-y: auto; overflow-x: hidden; position: relative; scroll-behavior: smooth;
+  background-image: linear-gradient(to right, rgb(23 24 26 / .035) 1px, transparent 1px),
+                    linear-gradient(to bottom, rgb(23 24 26 / .035) 1px, transparent 1px);
+  background-size: 24px 24px; }
+@media (prefers-reduced-motion: reduce) { .viewport { scroll-behavior: auto; } }
+
+/* ---------- App replica ---------- */
+.app-header { border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 56px; padding: 0 22px; }
+.app-header .logo { display: flex; align-items: center; gap: 9px; font-family: var(--mono); font-weight: 600; font-size: 15px; }
+.app-header nav { display: flex; height: 100%; }
+.app-header nav span { position: relative; display: flex; align-items: center; padding: 0 16px; font-size: 14px; color: var(--muted); }
+.app-header nav span.on { color: var(--ink); font-weight: 600; }
+.app-header nav span.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--ttfb); }
+.app-header .tag { justify-self: end; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+@media (max-width: 640px) { .app-header .tag { display: none; } }
+
+.page { padding: 36px 22px 44px; display: flex; flex-direction: column; gap: 36px; }
+h1.hero { font-size: clamp(30px, 4vw, 46px); font-weight: 700; letter-spacing: -.035em; line-height: 1.02; margin: 0; }
+.lede { font-size: 16px; line-height: 1.6; color: var(--muted); max-width: 620px; margin: 12px 0 0; }
+
+.field-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.field { flex: 1; min-width: 220px; display: flex; height: 52px; border: 1.5px solid var(--ink); background: var(--card); }
+.field.invalid { border-color: var(--bad); }
+.field.disabled { background: var(--sunk); }
+.field .pre { display: flex; align-items: center; padding: 0 14px; border-right: 1px solid var(--line); font-family: var(--mono); font-size: 12px; letter-spacing: .06em; color: var(--muted); }
+.field .val { flex: 1; display: flex; align-items: center; padding: 0 14px; font-family: var(--mono); font-size: 16px; white-space: nowrap; overflow: hidden; }
+.field .val.ph { color: var(--faint); }
+.caret { display: inline-block; width: 1.5px; height: 20px; background: var(--ink); margin-left: 1px; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.run { height: 52px; padding: 0 26px; background: var(--ink); color: #fff; font-weight: 600; font-size: 15px; display: inline-flex; align-items: center; gap: 8px; border: 0; }
+.run.busy { background: var(--ink-soft); }
+.subhint { margin-top: 10px; font-size: 14px; color: var(--muted); }
+.subhint.mono { font-size: 12px; }
+.subhint u { font-family: var(--mono); color: var(--ink); text-underline-offset: 4px; }
+.field-err { margin-top: 10px; color: var(--bad); font-size: 14px; display: flex; align-items: center; gap: 8px; }
+
+.sec { display: flex; flex-direction: column; gap: 16px; }
+.sec-h { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 20px; border-bottom: 1px solid var(--rule); padding-bottom: 10px; }
+.sec-h h2 { margin: 0; font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+.sec-h .meta { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+.eyebrow { font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0; }
+.grid-cells { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.cell { background: var(--card); padding: 20px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.big { font-family: var(--mono); font-size: 40px; font-weight: 500; letter-spacing: -.02em; line-height: 1; }
+.big small { font-size: 16px; margin-left: 3px; }
+.okmark { color: var(--ok); font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
+.sq { display: inline-block; width: 8px; height: 8px; flex-shrink: 0; }
+.sw { display: inline-block; width: 10px; height: 10px; flex-shrink: 0; }
+
+/* Lanes */
+.trace { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) { .trace { grid-template-columns: minmax(0, 1fr) 290px; } }
+.card { border: 1px solid var(--line); background: var(--card); }
+.lanes-card { padding: 20px 22px; }
+.group-label { display: grid; grid-template-columns: var(--lw) 1fr; align-items: baseline; margin-bottom: 6px; }
+.group-label b { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.group-label span { font-size: 12.5px; color: var(--muted); }
+.stack { position: relative; }
+.gridlines { position: absolute; top: 0; bottom: 0; left: var(--lw); right: var(--gut); pointer-events: none; }
+.gridlines i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.lane { position: relative; display: grid; grid-template-columns: var(--lw) 1fr; align-items: center; padding-right: var(--gut); min-height: 30px; }
+.lane.sel { background: rgb(23 24 26 / .06); }
+.lane .lbl { display: flex; flex-direction: column; min-width: 0; padding-right: 10px; }
+.lane .lbl b { font-family: var(--mono); font-size: 11.5px; font-weight: 500; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane .lbl b.plain { text-transform: none; }
+.lane .lbl small { font-size: 11.5px; color: var(--muted); }
+.track { position: relative; height: 100%; min-height: 14px; }
+.bar { position: absolute; left: 0; top: 50%; transform: translateY(-50%); display: flex; align-items: center; width: 100%; }
+.bar > i { display: block; height: 12px; }
+.bar > em { position: absolute; padding-left: 7px; font-style: normal; font-family: var(--mono); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.dim { opacity: .4; }
+.note { position: absolute; top: 50%; transform: translateY(-50%); padding-left: 6px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.fail-note { position: absolute; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--bad); white-space: nowrap; }
+.hatch { display: inline-block; width: 22px; height: 11px; border: 1px solid var(--bad);
+  background-image: repeating-linear-gradient(-45deg, var(--bad) 0 1.5px, transparent 1.5px 4px); }
+.axis { position: relative; height: 32px; margin-top: 6px; border-top: 1px solid var(--rule); }
+.axis span { position: absolute; top: 5px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.2; }
+.divider { border-top: 1px solid var(--rule); margin: 16px 0; }
+
+.req { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); }
+.req .b { position: relative; height: 18px; }
+.req .b > i { position: absolute; top: 0; bottom: 0; }
+.req .mk { position: absolute; top: -17px; transform: translateX(-50%); font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.req .lt { position: absolute; bottom: -17px; font-family: var(--mono); font-size: 10.5px; white-space: nowrap; }
+.req .tot { position: absolute; top: 50%; transform: translateY(-50%); padding-left: 7px; font-family: var(--mono); font-size: 12px; font-weight: 600; line-height: 1.15; }
+
+.detail { background: var(--ink); color: #fff; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+.detail .eyebrow { color: rgb(255 255 255 / .75); display: flex; align-items: center; gap: 8px; }
+.detail h3 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
+.detail .head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.detail .ms { font-family: var(--mono); font-size: 26px; font-weight: 500; }
+.detail .ms small { font-size: 12px; margin-left: 2px; }
+.detail p { margin: 0; font-size: 14px; line-height: 1.55; color: rgb(255 255 255 / .8); }
+.kv { display: flex; flex-direction: column; }
+.kv div { display: grid; grid-template-columns: 82px 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.kv div:first-child { border-top: 0; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-line; word-break: break-word; }
+.detail .kv { border-top: 1px solid rgb(255 255 255 / .1); }
+.detail .kv div { border-color: rgb(255 255 255 / .1); }
+.detail .kv dt { color: rgb(255 255 255 / .6); }
+.sheet { background: var(--card); padding: 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sheet header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.sheet header b { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.sheet header span { font-family: var(--mono); font-size: 12.5px; font-weight: 500; }
+
+.errpanel { border: 1.5px solid var(--bad-strong); background: var(--card); }
+.errpanel .top { background: var(--bad-strong); color: #fff; padding: 14px 20px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; }
+.errpanel .top b { font-size: 19px; font-weight: 600; }
+.errpanel .top span { font-family: var(--mono); font-size: 12px; }
+.errpanel .body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+.errpanel .body p { margin: 0; }
+
+.sweep-wrap { position: relative; }
+.sweep { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ttfb); box-shadow: 0 0 0 5px rgb(229 104 58 / .14); animation: sweep 2.2s cubic-bezier(.45,0,.55,1) infinite alternate; }
+@keyframes sweep { from { left: 0; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .sweep { animation: none; left: 8%; } }
+
+/* Compare */
+.compare-top { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 900px) { .compare-top { grid-template-columns: minmax(0, 260px) 1fr; } }
+.targets { border: 1.5px solid var(--ink); background: var(--card); }
+.targets .th { display: flex; justify-content: space-between; padding: 13px 16px; border-bottom: 1px solid var(--line); }
+.targets li { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 14px; }
+.targets li small { color: var(--muted); font-size: 11px; }
+.targets li span { flex: 1; word-break: break-all; }
+.targets ol { list-style: none; margin: 0; padding: 0; }
+.targets .add { display: flex; gap: 8px; padding: 14px 16px; flex-wrap: wrap; }
+.targets .add .field { height: 44px; min-width: 160px; border: 1px solid var(--line); }
+.targets .add .val { font-size: 14px; }
+.targets .add .btn, .targets .add .run { height: 44px; font-size: 14px; padding: 0 14px; }
+.new { animation: pop .35s ease-out; }
+@keyframes pop { from { background: #fff3ec; } }
+
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); background: var(--card); }
+table { width: 100%; min-width: 680px; border-collapse: collapse; }
+th { text-align: left; padding: 12px 14px; font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); }
+td { padding: 14px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 13.5px; }
+tr:last-child td { border-bottom: 0; }
+.r { text-align: right; }
+.err { color: var(--bad); }
+.tabs { display: flex; border: 1.5px solid var(--ink); }
+.tabs span { height: 36px; display: flex; align-items: center; padding: 0 13px; font-size: 13px; font-weight: 600; background: var(--card); }
+.tabs span.on { background: var(--ink); color: #fff; }
+.show-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 20px; align-items: center; }
+.show { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-family: var(--mono); font-size: 12.5px; }
+.show label { display: inline-flex; align-items: center; gap: 6px; }
+.show input { accent-color: var(--ink); margin: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.block { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.block-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+.block-h p { margin: 0; font-family: var(--mono); font-size: 14px; word-break: break-all; }
+.block-h .m { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.split { display: flex; height: 18px; }
+.split i { display: flex; align-items: center; font-style: normal; font-family: var(--mono); font-size: 10.5px; font-weight: 600; color: #fff; }
+
+/* Spotlight */
+.spot { outline: 2.5px solid var(--ttfb); outline-offset: 6px; box-shadow: 0 0 0 9999px rgb(242 241 237 / .0); animation: spot 1.6s ease-in-out infinite; scroll-margin: 80px; }
+@keyframes spot { 50% { outline-color: rgb(229 104 58 / .35); } }
+@media (prefers-reduced-motion: reduce) { .spot { animation: none; } .new { animation: none; } }
+.fade-in { animation: fade .45s ease-out; }
+@keyframes fade { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .fade-in { animation: none; } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="guide">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#16181D"/><g fill="none" stroke-width="3" stroke-linecap="square"><path d="M5 21H9" stroke="#F3F1EC"/><path d="M9 21V10H16V21" stroke="#E86A33"/><path d="M16 21H20V15H27" stroke="#F3F1EC"/></g></svg>
+      <div><b>netrace</b><br /><span>Walkthrough</span></div>
+    </div>
+
+    <section class="guide-card" aria-live="polite">
+      <p class="step-count" id="count"></p>
+      <h2 class="step-title" id="title"></h2>
+      <p class="step-body" id="body"></p>
+      <div class="progress"><i id="bar"></i></div>
+    </section>
+
+    <div class="controls">
+      <button class="btn" id="prev" aria-label="Previous step">←</button>
+      <button class="btn grow" id="play" aria-pressed="false">▶ Autoplay</button>
+      <button class="btn primary" id="next" aria-label="Next step">Next →</button>
+    </div>
+    <div class="dots" id="dots" role="tablist" aria-label="Steps"></div>
+    <p class="hint">← → to move · space to play/pause · numbers are from a real run</p>
+  </aside>
+
+  <div class="frame">
+    <div class="chrome">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="addr" id="addr">localhost:5173</div>
+    </div>
+    <div class="viewport" id="vp"><div id="app"></div></div>
+  </div>
+</div>
+
+<script>
+// ---------------------------------------------------------------------
+// Data: captured from real runs of this build against the live internet.
+// ---------------------------------------------------------------------
+const TRACE = {
+  url: 'https://example.com', finalUrl: 'https://example.com', status: 200, reason: 'OK', protocol: 'HTTP/2',
+  total: 185, ttfb: 183, dl: 2, size: '577 B', type: 'text/html; charset=utf-8',
+  dns: { hostname: 'example.com', v4: ['172.66.147.243', '104.20.23.154'], v6: ['2606:4700:10:0:0:0:ac42:93f3', '2606:4700:10:0:0:0:6814:179a'], ms: 48 },
+  tcp: { host: '172.66.147.243', port: 443, ms: 41 },
+  tls: { version: 'TLSv1.3', cipher: 'TLS_AES_256_GCM_SHA384', subject: 'CN=example.com', issuer: 'CN=Cloudflare TLS Issuing ECC CA 3,O=SSL Corporation,C=US', ms: 219 },
+};
+
+const COMPARE = [
+  { url: 'https://example.com', ok: true, status: 200, protocol: 'HTTP/2', dns: 0, tcp: 54, tls: 1189, total: 73, ttfb: 72, dl: 1, https: true },
+  { url: 'https://example.org', ok: true, status: 200, protocol: 'HTTP/2', dns: 43, tcp: 10, tls: 96, total: 117, ttfb: 116, dl: 1, https: true },
+  { url: 'http://neverssl.com', ok: false, code: 'TIMEOUT', http: 504, headline: 'Connection timed out', msg: 'Connection to http://neverssl.com timed out', dns: 48, tcp: 230, https: false },
+  { url: 'https://bad.invalid', ok: false, code: 'DNS_FAILURE', http: 502, headline: 'DNS resolution failed', msg: 'Could not resolve host: bad.invalid', https: true },
+];
+
+// ---------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const idx = (i) => String(i + 1).padStart(2, '0');
+const host = (u) => new URL(u).host;
+const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function niceScale(raw) {
+  const rough = Math.max(raw, 1) / 5;
+  const mag = 10 ** Math.floor(Math.log10(rough));
+  let step = 10 * mag;
+  for (const s of [1, 2, 2.5, 4, 5]) if (s * mag >= rough) { step = s * mag; break; }
+  const max = Math.ceil(raw / step) * step || step;
+  const ticks = [];
+  for (let v = 0; v <= max + step / 1000; v += step) ticks.push(Math.round(v));
+  return { max, ticks };
+}
+const pct = (ms, max) => (!ms ? 0 : Math.min(100, Math.max((ms / max) * 100, 0.6)));
+
+const gridlines = (ticks, max) =>
+  `<div class="gridlines" aria-hidden="true">${ticks.map((t) => `<i style="left:${(t / max) * 100}%"></i>`).join('')}</div>`;
+
+function axis(ticks, max, lw, gut) {
+  return `<div class="axis" style="margin-left:${lw};margin-right:${gut}">${ticks
+    .map((t, i) => {
+      const last = i === ticks.length - 1;
+      const tf = i === 0 ? '' : last ? 'transform:translateX(-100%);text-align:right' : 'transform:translateX(-50%)';
+      return `<span style="left:${(t / max) * 100}%;${tf}">${t}${last ? '<br>ms' : ''}</span>`;
+    })
+    .join('')}</div>`;
+}
+
+const bar = (ms, max, color, label, cls = '') =>
+  `<span class="bar"><i class="${cls}" style="width:${pct(ms, max)}%;background:var(--${color})"></i><em style="left:${pct(ms, max)}%">${label ?? ms + ' ms'}</em></span>`;
+
+function reqBar(ttfb, dl, max, h = 12) {
+  const total = ttfb + dl, w = pct(total, max), split = (ttfb / total) * 100;
+  return `<span class="bar"><span style="display:flex;height:${h}px;width:${w}%"><i style="width:${split}%;height:100%;background:var(--ttfb)"></i><i style="flex:1;height:100%;background:var(--dl)"></i></span><em style="left:${w}%;font-weight:600">${total} ms</em></span>`;
+}
+
+const lane = (label, inner, { sub, cls = '', h = 30, plain = false, id = '' } = {}) =>
+  `<div class="lane ${cls}" ${id ? `id="${id}"` : ''} style="min-height:${h}px"><span class="lbl"><b class="${plain ? 'plain' : ''}">${label}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="track">${inner}</span></div>`;
+
+const kv = (rows) => `<dl class="kv">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
+
+// ---------------------------------------------------------------------
+// App state + rendering
+// ---------------------------------------------------------------------
+let S = {};
+const fresh = () => ({
+  page: 'analyze',
+  a: { phase: 'idle', url: '', caret: false, selected: 'http', invalid: false },
+  c: { urls: [], typed: '', phase: 'edit', view: 'side', justAdded: -1 },
+});
+
+function header() {
+  return `<div class="app-header">
+    <div class="logo"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#16181D"/><g fill="none" stroke-width="3" stroke-linecap="square"><path d="M5 21H9" stroke="#F3F1EC"/><path d="M9 21V10H16V21" stroke="#E86A33"/><path d="M16 21H20V15H27" stroke="#F3F1EC"/></g></svg>netrace</div>
+    <nav id="nav"><span class="${S.page === 'analyze' ? 'on' : ''}">Analyze</span><span class="${S.page === 'compare' ? 'on' : ''}">Compare</span></nav>
+    <p class="tag">observations, not benchmarks</p></div>`;
+}
+
+function analyzeForm() {
+  const a = S.a, busy = a.phase === 'tracing';
+  const value = a.url ? `<span>${esc(a.url)}</span>` : '<span>https://…</span>';
+  let below;
+  if (a.invalid) below = `<p class="field-err">ⓘ Enter a valid http or https URL.</p>`;
+  else if (a.phase === 'idle') below = `<p class="subhint">Nothing to try? <u>Trace https://example.com</u></p>`;
+  else below = `<p class="subhint mono">DNS → address check → TCP → TLS → HTTP, up to 5 redirects</p>`;
+  return `<div id="form"><div class="field-row">
+      <div class="field ${a.invalid ? 'invalid' : ''} ${busy ? 'disabled' : ''}"><span class="pre">GET</span>
+        <span class="val ${a.url ? '' : 'ph'}">${value}${a.caret ? '<i class="caret"></i>' : ''}</span></div>
+      <button class="run ${busy ? 'busy' : ''}" tabindex="-1" id="runbtn">${busy ? 'Tracing…' : 'Run trace →'}</button>
+    </div>${below}</div>`;
+}
+
+function idlePreview() {
+  const ghost = (w, c) => `<span style="position:absolute;top:50%;transform:translateY(-50%);height:10px;width:${w}%;border:1px dashed var(--${c})"></span>`;
+  return `<div id="idle" style="border-top:1px dashed var(--faint);padding-top:24px">
+    <p class="muted" style="margin:0 0 10px;font-size:14px">You'll get one reading of each phase:</p>
+    <div class="stack" style="--lw:6rem;--gut:1rem">${gridlines([0, 1, 2, 3, 4], 4)}
+      ${lane('DNS', ghost(12, 'dns'))}${lane('TCP', ghost(17, 'tcp'))}${lane('TLS', ghost(27, 'tls'))}
+      ${lane('Request', `<span style="position:absolute;top:50%;transform:translateY(-50%);display:flex;height:10px;width:82%"><span style="width:76%;border:1px dashed var(--ttfb)"></span><span style="flex:1;border:1px dashed var(--dl);border-left:0"></span></span>`)}
+    </div></div>`;
+}
+
+function tracing(urls, lw = '6rem') {
+  return `<div class="sweep-wrap" id="tracing"><div class="stack" style="--lw:${lw};--gut:1rem">${gridlines([0, 1, 2, 3, 4], 4)}
+      ${urls.map((u) => lane(u.label, '', { h: 34, plain: u.plain })).join('')}</div>
+    <div style="position:absolute;top:0;bottom:0;left:${lw};right:1rem"><span class="sweep"></span></div></div>`;
+}
+
+function readout(t) {
+  return `<section class="sec fade-in" id="readout">
+    <div class="sec-h"><h2>01 — Readout</h2><span class="meta">observed 11:59:20 IST · submitted ${t.url}</span></div>
+    <div class="grid-cells">
+      <div class="cell"><p class="eyebrow">Status</p><p style="margin:0"><span class="big">${t.status}</span><span class="okmark"><i class="sq" style="background:var(--ok)"></i>${t.reason}</span></p></div>
+      <div class="cell"><p class="eyebrow">Request time</p><div><p class="big" style="margin:0">${t.total}<small>ms</small></p><p class="mono muted" style="margin:8px 0 0;font-size:12px">${t.ttfb} to first byte + ${t.dl} body</p></div></div>
+      <div class="cell"><p class="eyebrow">Protocol</p><p class="big" style="margin:0;font-size:32px">${t.protocol}</p></div>
+      <div class="cell"><p class="eyebrow">Final URL · Resolved IP</p><p class="mono" style="margin:0;font-size:14px;line-height:1.6">${t.finalUrl}<br><span class="muted">${t.tcp.host}</span></p></div>
+    </div></section>`;
+}
+
+function detail(t, sel) {
+  const P = {
+    dns: ['var(--dns)', 'DNS', 'DNS resolution', t.dns.ms, [['Hostname', t.dns.hostname], ['IPv4', t.dns.v4.join('\n')], ['IPv6', t.dns.v6.join('\n')]]],
+    tcp: ['var(--tcp)', 'TCP', 'TCP connect', t.tcp.ms, [['Host', t.tcp.host], ['Port', t.tcp.port], ['Result', 'connected']]],
+    tls: ['var(--tls)', 'TLS', 'TLS handshake', t.tls.ms, [['Version', t.tls.version], ['Cipher', t.tls.cipher], ['Subject', t.tls.subject], ['Issuer', t.tls.issuer]]],
+    http: ['var(--ttfb)', 'HTTP', 'HTTP request', t.total, [['Status', `${t.status} · ${t.protocol}`], ['First byte', `${t.ttfb} ms`], ['Body', `${t.dl} ms · ${t.size}`], ['Type', t.type], ['Truncated', 'no (limit 10 MB)']]],
+  }[sel];
+  const desc = sel === 'http'
+    ? `One continuous exchange: ${t.ttfb} ms until the first byte, then ${t.dl} ms receiving the body.`
+    : `Measured on its own connection, so it is not part of the ${t.total} ms request time below.`;
+  return `<aside class="detail" id="detail"><p class="eyebrow"><i class="sw" style="background:${P[0]}"></i>${P[1]}</p>
+    <div class="head"><h3>${P[2]}</h3><span class="ms">${P[3]}<small>ms</small></span></div><p>${desc}</p>${kv(P[4])}</aside>`;
+}
+
+function timing(t, sel) {
+  const { max, ticks } = niceScale(Math.max(t.dns.ms, t.tcp.ms, t.tls.ms, t.total));
+  const lw = '6.5rem', gut = '3.5rem', split = (t.ttfb / t.total) * 100, w = (t.total / max) * 100;
+  const probe = (k, label, sub, color) => lane(label, bar(t[k].ms, max, color), { sub, h: 46, cls: sel === k ? 'sel' : '', id: 'lane-' + k });
+  const req = `<span class="req"><span class="b" style="width:${w}%;display:block">
+      <i style="left:0;width:${split}%;background:var(--ttfb)"></i><i style="left:${split}%;right:0;background:var(--dl)"></i>
+      <span class="mk" style="left:${split}%">↓ ${t.ttfb}</span>
+      <span class="lt" style="left:0;color:var(--ttfb)">TTFB</span><span class="lt" style="left:${split}%;color:var(--dl);padding-left:3px">body</span></span>
+      <span class="tot" style="left:${w}%">${t.total}<br>ms</span></span>`;
+  return `<section class="sec fade-in" id="timing">
+    <div class="sec-h"><h2>02 — Timing trace</h2><span class="meta" style="font-family:var(--sans);font-size:13px">Select a lane for its details</span></div>
+    <div class="trace">
+      <div class="card lanes-card" style="--lw:${lw};--gut:${gut}">
+        <div id="probes">
+          <div class="group-label"><b style="color:var(--tls)">Probes</b><span>Each on its own connection, measured from zero. Don't add them up.</span></div>
+          <div class="stack">${gridlines(ticks, max)}${probe('dns', 'DNS', 'resolve', 'dns')}${probe('tcp', 'TCP', 'connect', 'tcp')}${probe('tls', 'TLS', 'handshake', 'tls')}</div>
+        </div>
+        <div class="divider"></div>
+        <div id="request">
+          <div class="group-label"><b style="color:var(--dl)">Request</b><span>One continuous exchange. Its total is the ${t.total} ms request time.</span></div>
+          <div class="stack">${gridlines(ticks, max)}${lane('HTTP', req, { sub: 'GET, final hop', h: 76, cls: sel === 'http' ? 'sel' : '', id: 'lane-http' })}</div>
+        </div>
+        ${axis(ticks, max, lw, gut)}
+      </div>
+      ${detail(t, sel)}
+    </div></section>`;
+}
+
+function sheets(t) {
+  const sheet = (color, title, ms, rows) =>
+    `<section class="sheet"><header><b><i class="sw" style="width:12px;height:12px;background:var(--${color})"></i>${title}</b><span>${ms} ms</span></header>${kv(rows)}</section>`;
+  return `<section class="sec fade-in" id="sheets">
+    <div class="sec-h"><h2>03 — Phase sheets</h2></div>
+    <div class="grid-cells" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+      ${sheet('dns', 'DNS', t.dns.ms, [['Hostname', t.dns.hostname], ['IPv4', t.dns.v4.join('\n')], ['IPv6', t.dns.v6.join('\n')]])}
+      ${sheet('tcp', 'TCP', t.tcp.ms, [['Host', t.tcp.host], ['Port', t.tcp.port], ['Result', 'connected']])}
+      ${sheet('tls', 'TLS', t.tls.ms, [['Version', t.tls.version], ['Cipher', t.tls.cipher], ['Subject', t.tls.subject], ['Issuer', t.tls.issuer]])}
+      ${sheet('ttfb', 'HTTP', t.total, [['Status', `${t.status} · ${t.protocol}`], ['First byte', `${t.ttfb} ms`], ['Body', `${t.dl} ms · ${t.size}`], ['Type', t.type], ['Truncated', 'no (limit 10 MB)']])}
+    </div></section>`;
+}
+
+function errorPanel() {
+  return `<section class="errpanel fade-in" id="error" role="alert">
+    <div class="top"><b>Private or reserved address</b><span>BLOCKED_TARGET · 400</span></div>
+    <div class="body"><p class="mono" style="font-size:14px;line-height:1.6">Refusing to analyze localhost: resolves to a private or reserved address (127.0.0.1)</p>
+    <p class="muted" style="font-size:14px">Netrace traces public hosts only, so it can't be pointed back at its own network.</p></div></section>`;
+}
+
+function analyzePage() {
+  const a = S.a;
+  let out = `<header><h1 class="hero">What happens between you and a URL.</h1>
+    <p class="lede">Netrace resolves, connects, handshakes and requests — then shows you each phase as it was observed once, from our server.</p></header>
+    ${analyzeForm()}`;
+  if (a.phase === 'idle') out += idlePreview();
+  if (a.phase === 'tracing') out += `<section class="sec"><h2 style="margin:0;font-size:22px;letter-spacing:-.01em">Tracing example.com</h2>
+    ${tracing(['DNS', 'TCP', 'TLS', 'Request'].map((l) => ({ label: l })))}
+    <p class="muted" style="margin:0;font-size:14px;line-height:1.6">The server runs every phase, then answers once — so phases appear together, not one by one. A slow host can take up to about 15 seconds.</p></section>`;
+  if (a.phase === 'result') out += readout(TRACE) + timing(TRACE, a.selected) + sheets(TRACE) +
+    `<p class="muted" style="margin:0;font-size:14px">One observation from one location at one moment. Run it again and the numbers will move — treat them as a reading, not a ranking.</p>`;
+  if (a.phase === 'error') out += errorPanel();
+  return out;
+}
+
+// ---------- Compare ----------
+function targets() {
+  const c = S.c, n = c.urls.length;
+  const list = n
+    ? `<ol>${c.urls.map((u, i) => `<li class="${i === c.justAdded ? 'new' : ''}"><small>${idx(i)}</small><span>${u}</span><b aria-hidden="true">×</b></li>`).join('')}</ol>`
+    : `<p class="muted" style="margin:0;padding:18px 16px;border-bottom:1px solid var(--line);font-size:14px">No targets yet. Add 2 to 5 public URLs to compare.</p>`;
+  const busy = c.phase === 'tracing';
+  return `<div class="targets" id="targets"><div class="th"><p class="eyebrow" style="color:var(--ink);font-weight:600">Targets</p><span class="mono muted" style="font-size:11px">${n} of 5</span></div>
+    ${list}<div class="add"><div class="field ${busy ? 'disabled' : ''}"><span class="val ${c.typed ? '' : 'ph'}">${c.typed ? esc(c.typed) + '<i class="caret"></i>' : 'https://…'}</span></div>
+    <button class="btn" tabindex="-1">+ Add</button><button class="run ${busy ? 'busy' : ''}" tabindex="-1" id="cmpbtn">${busy ? 'Comparing…' : n >= 2 ? `Compare ${n} URLs →` : 'Compare'}</button></div></div>`;
+}
+
+function resultsTable() {
+  const rows = COMPARE.map((r, i) => r.ok
+    ? `<tr><td class="muted" style="font-size:11.5px">${idx(i)}</td><td>${r.url}</td><td><span style="display:inline-flex;align-items:center;gap:7px"><i class="sq" style="background:var(--ok)"></i>${r.status} · ${r.protocol}</span></td>
+        <td class="r">${r.dns} ms</td><td class="r">${r.tcp} ms</td><td class="r">${r.https ? r.tls + ' ms' : '<span class="muted">n/a</span>'}</td>
+        <td class="r" style="white-space:nowrap"><b>${r.total} ms</b> <span class="muted" style="font-size:11.5px">(${r.ttfb}+${r.dl})</span></td></tr>`
+    : `<tr id="${r.code === 'DNS_FAILURE' ? 'failrow' : ''}"><td class="muted" style="font-size:11.5px">${idx(i)}</td><td>${r.url}</td><td class="err" style="font-weight:600;font-size:12.5px;white-space:nowrap">✕ ${r.code}</td>
+        <td class="err" colspan="4"><span style="font-family:var(--sans);font-size:14px">${r.headline}</span> — ${r.msg}</td></tr>`).join('');
+  return `<section class="sec fade-in" id="results"><div class="sec-h"><h2>01 — Results</h2><span class="meta">observed 11:59:58 IST · 2 answered · 2 failed</span></div>
+    <div class="table-wrap"><table><thead><tr><th>#</th><th>Target</th><th>Status</th><th class="r">DNS</th><th class="r">TCP</th><th class="r">TLS</th><th class="r">Request</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function sideBySide(max, ticks) {
+  const lw = '5.5rem', gut = '4rem';
+  const blocks = COMPARE.map((r, i) => {
+    let lanes;
+    if (r.dns == null) {
+      lanes = lane('DNS', `<span class="fail-note"><i class="hatch"></i>No timings — the host never resolved, so nothing was connected.</span>`, { h: 28 });
+    } else {
+      lanes = lane('DNS', bar(r.dns, max, 'dns'), { h: 28 }) + lane('TCP', bar(r.tcp, max, 'tcp'), { h: 28 }) +
+        lane('TLS', r.https ? bar(r.tls, max, 'tls') : '<span class="note">n/a — plain HTTP</span>', { h: 28 }) +
+        lane('Request', r.ok ? reqBar(r.ttfb, r.dl, max) : `<span class="fail-note"><i class="hatch"></i>No response — ${r.headline.toLowerCase()}.</span>`, { h: 28 });
+    }
+    const meta = r.ok ? `<span class="m">${r.status} · ${r.protocol} · ${r.total} ms request</span>` : `<span class="m err">${r.code} · ${r.http}</span>`;
+    return `<div class="block" ${!r.ok ? `id="fail-${i}"` : ''}><div class="block-h"><p><span class="muted" style="margin-right:8px">${idx(i)}</span><b>${r.url}</b></p>${meta}</div>
+      <div class="stack" style="--lw:${lw};--gut:${gut}">${gridlines(ticks, max)}${lanes}</div></div>`;
+  }).join('');
+  return blocks + `<div style="padding:4px 20px 14px">${axis(ticks, max, lw, gut)}</div>`;
+}
+
+function requestSplit() {
+  const lw = '10rem';
+  const rows = COMPARE.map((r, i) => {
+    const label = `<span class="muted" style="margin-right:6px">${idx(i)}</span>${host(r.url)}`;
+    if (!r.ok) return lane(label, '<span class="note err" style="padding-left:0;color:var(--bad)">no response</span>', { h: 52, plain: true });
+    const p = (r.ttfb / r.total) * 100;
+    return lane(label, `<span class="req" style="top:50%"><span class="split"><i style="width:${p}%;background:var(--ttfb);padding-left:6px">${Math.round(p)}%</i><i style="flex:1;background:var(--dl)"></i></span>
+      <span class="mono muted" style="display:block;margin-top:4px;font-size:10.5px">${r.ttfb} ms first byte · ${r.dl} ms body · ${r.total} ms total</span></span>`, { h: 52, plain: true });
+  }).join('');
+  return `<div style="padding:18px 20px"><p class="muted" style="margin:0 0 12px;font-size:13px;max-width:560px">Each request drawn as 100%: how much of it was waiting for the first byte, and how much was receiving the body. Probes are left out — they ran on separate connections.</p>
+    <div class="stack" style="--lw:${lw};--gut:1rem">${gridlines([0, 25, 50, 75, 100], 100)}${rows}</div></div>`;
+}
+
+function timingCompare() {
+  const v = S.c.view;
+  const { max, ticks } = niceScale(Math.max(...COMPARE.flatMap((r) => [r.dns, r.tcp, r.tls, r.total].filter((x) => typeof x === 'number'))));
+  const titles = { side: 'Timing, side by side', split: 'Timing, request split' };
+  const legend = [['DNS', 'dns'], ['TCP', 'tcp'], ['TLS', 'tls'], ['First byte', 'ttfb'], ['Body', 'dl']]
+    .map(([l, c]) => `<span><i class="sw" style="background:var(--${c})"></i>${l}</span>`).join('');
+  return `<section class="sec fade-in" id="ctiming">
+    <div class="sec-h"><h2>02 — ${titles[v]}</h2><div class="tabs" id="tabs"><span class="${v === 'side' ? 'on' : ''}">Side by side</span><span>By phase</span><span class="${v === 'split' ? 'on' : ''}">Request split</span></div></div>
+    <div class="show-row"><div class="show"><span class="eyebrow">Show</span>${COMPARE.map((r, i) => `<label class="${r.ok ? '' : 'err'}"><input type="checkbox" checked tabindex="-1">${idx(i)} ${host(r.url)}</label>`).join('')}</div><div class="legend">${legend}</div></div>
+    <div class="card" id="cview">${v === 'side' ? sideBySide(max, ticks) : requestSplit()}</div></section>`;
+}
+
+function comparePage() {
+  const c = S.c;
+  let out = `<div class="compare-top"><header><h1 class="hero" style="font-size:clamp(28px,3.4vw,40px)">Trace up to five URLs at once.</h1>
+    <p class="lede" style="font-size:15px">They run side by side on the same server. A URL that fails keeps its row and its error — the rest still report.</p></header>${targets()}</div>`;
+  if (c.phase === 'tracing') out += `<section class="sec"><div class="sec-h"><h2>01 — Results</h2><span class="meta">tracing ${c.urls.length} URLs side by side</span></div>
+    <div class="card" style="padding:16px 20px">${tracing(c.urls.map((u, i) => ({ label: `<span class="muted" style="margin-right:6px">${idx(i)}</span>${host(u)}`, plain: true })), '11rem')}</div></section>`;
+  if (c.phase === 'result') out += resultsTable() + timingCompare() +
+    `<p class="muted" style="margin:0;font-size:14px">Single observation per URL, taken at the same moment from the same place. Differences this small can flip on the next run.</p>`;
+  return out;
+}
+
+function render() {
+  document.getElementById('addr').textContent = 'localhost:5173/' + (S.page === 'compare' ? '#compare' : '');
+  document.getElementById('app').innerHTML = header() + `<main class="page">${S.page === 'analyze' ? analyzePage() : comparePage()}</main>`;
+}
+
+// ---------------------------------------------------------------------
+// Steps
+// ---------------------------------------------------------------------
+const sleep = (ms) => new Promise((r) => setTimeout(r, reduced ? 0 : ms));
+let runId = 0;
+
+async function typeInto(setter, text, id, speed = 55) {
+  for (let i = 1; i <= text.length; i++) {
+    if (id !== runId) return false;
+    setter(text.slice(0, i));
+    render();
+    await sleep(speed);
+  }
+  return id === runId;
+}
+
+const STEPS = [
+  {
+    title: 'What happens between you and a URL',
+    body: 'Netrace makes a real request to a public URL from its server and shows each network phase as it was observed: DNS, TCP, TLS, then the HTTP request itself. This tour uses numbers recorded from real runs.',
+    setup: () => { S = fresh(); },
+    focus: '#nav',
+  },
+  {
+    title: 'Enter a URL',
+    body: 'Type any public <code>http</code> or <code>https</code> URL. It\'s checked in the browser first; anything else (like <code>ftp://</code>) gets an inline error, and nothing is sent.',
+    setup: () => { S = fresh(); S.a.caret = true; },
+    focus: '#form',
+    play: async (id) => typeInto((v) => (S.a.url = v), 'https://example.com', id),
+  },
+  {
+    title: 'One honest progress indicator',
+    body: 'The backend runs every phase and answers once, so instead of a fake step-by-step tracker you get a single sweep across the four lanes. A slow host can take up to about 15 seconds.',
+    setup: () => { S = fresh(); S.a.url = 'https://example.com'; S.a.phase = 'tracing'; },
+    focus: '#tracing',
+  },
+  {
+    title: '01 — The readout',
+    body: 'The headline numbers: status, total request time split into first byte and body, the negotiated protocol, and where the request actually ended up after redirects.',
+    setup: () => { S = fresh(); S.a.url = 'https://example.com'; S.a.phase = 'result'; },
+    focus: '#readout',
+  },
+  {
+    title: 'Probes are measured from zero',
+    body: 'DNS, TCP and TLS each run on their own dedicated connection, so every bar starts at zero. They share a scale with the request so lengths are comparable, but they never add up to it.',
+    setup: () => { S = fresh(); S.a.url = 'https://example.com'; S.a.phase = 'result'; },
+    focus: '#probes',
+  },
+  {
+    title: 'The request is one continuous exchange',
+    body: 'The one genuinely sequential pair: waiting for the first byte (orange), then receiving the body (rust). The marker shows where one ends and the other begins, and <code>total = first byte + body</code> always holds.',
+    setup: () => { S = fresh(); S.a.url = 'https://example.com'; S.a.phase = 'result'; },
+    focus: '#request',
+  },
+  {
+    title: 'Select a lane for its details',
+    body: 'Clicking a lane opens it in the dark panel. Here the TLS handshake took 219 ms and negotiated TLS 1.3, with the certificate subject and issuer shown underneath.',
+    setup: () => { S = fresh(); S.a.url = 'https://example.com'; S.a.phase = 'result'; S.a.selected = 'tls'; },
+    focus: '#detail',
+    alsoFocus: '#lane-tls',
+  },
+  {
+    title: '03 — Phase sheets',
+    body: 'Everything each phase reported, side by side: every resolved address, the exact host and port connected to, the TLS certificate, and the HTTP response details including body size and truncation.',
+    setup: () => { S = fresh(); S.a.url = 'https://example.com'; S.a.phase = 'result'; },
+    focus: '#sheets',
+  },
+  {
+    title: 'When it goes wrong, it says why',
+    body: 'Failures keep the backend\'s exact code and message. Netrace refuses to connect to private or loopback addresses, so pointing it at <code>http://localhost/</code> is blocked before any connection is made.',
+    setup: () => { S = fresh(); S.a.url = 'http://localhost/'; S.a.phase = 'error'; },
+    focus: '#error',
+  },
+  {
+    title: 'Compare up to five URLs',
+    body: 'Switch to Compare and add 2 to 5 targets. Duplicates are rejected, and each URL gets a number that follows it through every view.',
+    setup: () => { S = fresh(); S.page = 'compare'; },
+    focus: '#targets',
+    play: async (id) => {
+      for (const u of COMPARE.map((r) => r.url)) {
+        if (!(await typeInto((v) => (S.c.typed = v), u, id, 32))) return false;
+        await sleep(200);
+        if (id !== runId) return false;
+        S.c.urls.push(u); S.c.typed = ''; S.c.justAdded = S.c.urls.length - 1; render(); focusOn('#targets');
+        await sleep(300);
+      }
+      return true;
+    },
+  },
+  {
+    title: 'They run at the same time',
+    body: 'All URLs are traced concurrently on the same server, so they share the same moment and the same vantage point. Results arrive together.',
+    setup: () => { S = fresh(); S.page = 'compare'; S.c.urls = COMPARE.map((r) => r.url); S.c.phase = 'tracing'; },
+    focus: '#tracing',
+  },
+  {
+    title: '01 — One row per URL',
+    body: 'Each row shows status and protocol, the three probes, and the request as <code>total (first byte + body)</code>. A URL that fails keeps its row, with its own error code and message, while the rest still report.',
+    setup: () => { S = fresh(); S.page = 'compare'; S.c.urls = COMPARE.map((r) => r.url); S.c.phase = 'result'; },
+    focus: '#results',
+  },
+  {
+    title: 'Side by side, on one axis',
+    body: 'Every URL\'s lanes on a shared scale. neverssl.com resolved and connected, but the request timed out, so the phases that finished still draw. bad.invalid never resolved, so there\'s nothing to draw.',
+    setup: () => { S = fresh(); S.page = 'compare'; S.c.urls = COMPARE.map((r) => r.url); S.c.phase = 'result'; },
+    focus: '#cview',
+    alsoFocus: '#fail-2',
+  },
+  {
+    title: 'Request split',
+    body: 'Each successful request drawn as 100%: how long it waited for the first byte versus how long it took to receive the body. The probes are left out because they ran on separate connections.',
+    setup: () => { S = fresh(); S.page = 'compare'; S.c.urls = COMPARE.map((r) => r.url); S.c.phase = 'result'; S.c.view = 'split'; },
+    focus: '#cview',
+  },
+  {
+    title: 'A reading, not a ranking',
+    body: 'Every number here is one real observation from one place at one moment. Run it again and it will move. Netrace shows what happened, honestly separated, and leaves the conclusions to you.',
+    setup: () => { S = fresh(); S.page = 'compare'; S.c.urls = COMPARE.map((r) => r.url); S.c.phase = 'result'; },
+    focus: '#nav',
+  },
+];
+
+// ---------------------------------------------------------------------
+// Player
+// ---------------------------------------------------------------------
+let cur = 0, playing = false, timer = null;
+const $ = (id) => document.getElementById(id);
+const vp = $('vp');
+
+function focusOn(sel, extra) {
+  document.querySelectorAll('.spot').forEach((el) => el.classList.remove('spot'));
+  const el = sel && document.querySelector(sel);
+  if (!el) return;
+  el.classList.add('spot');
+  if (extra) document.querySelector(extra)?.classList.add('spot');
+  const top = el.getBoundingClientRect().top - vp.getBoundingClientRect().top + vp.scrollTop;
+  const room = vp.clientHeight - el.offsetHeight;
+  vp.scrollTo({ top: Math.max(0, top - (room > 80 ? Math.min(room / 2, 120) : 40)) });
+}
+
+function updateChrome() {
+  const s = STEPS[cur];
+  $('count').textContent = `Step ${cur + 1} of ${STEPS.length}`;
+  $('title').textContent = s.title;
+  $('body').innerHTML = s.body;
+  $('bar').style.width = `${((cur + 1) / STEPS.length) * 100}%`;
+  $('prev').disabled = cur === 0;
+  $('next').textContent = cur === STEPS.length - 1 ? 'Restart ↺' : 'Next →';
+  [...$('dots').children].forEach((d, i) => {
+    d.className = 'dot' + (i === cur ? ' on' : i < cur ? ' done' : '');
+    d.setAttribute('aria-selected', i === cur);
+  });
+}
+
+async function go(i) {
+  cur = (i + STEPS.length) % STEPS.length;
+  const id = ++runId;
+  clearTimeout(timer);
+  const s = STEPS[cur];
+  s.setup();
+  render();
+  updateChrome();
+  focusOn(s.focus, s.alsoFocus);
+  if (s.play) {
+    const done = await s.play(id);
+    if (!done || id !== runId) return;
+    if (S.a) S.a.caret = false;
+    render();
+    focusOn(s.focus, s.alsoFocus);
+  }
+  if (playing && id === runId) timer = setTimeout(() => go(cur + 1), cur === STEPS.length - 1 ? 6000 : 5200);
+}
+
+function setPlaying(p) {
+  playing = p;
+  $('play').textContent = p ? '❚❚ Pause' : '▶ Autoplay';
+  $('play').setAttribute('aria-pressed', p);
+  clearTimeout(timer);
+  if (p) timer = setTimeout(() => go(cur + 1), 2600);
+}
+
+STEPS.forEach((s, i) => {
+  const d = document.createElement('button');
+  d.className = 'dot';
+  d.setAttribute('role', 'tab');
+  d.setAttribute('aria-label', `Step ${i + 1}: ${s.title}`);
+  d.onclick = () => { setPlaying(false); go(i); };
+  $('dots').appendChild(d);
+});
+$('prev').onclick = () => { setPlaying(false); go(cur - 1); };
+$('next').onclick = () => { setPlaying(false); go(cur + 1); };
+$('play').onclick = () => setPlaying(!playing);
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
+  if (e.key === 'ArrowRight') { setPlaying(false); go(cur + 1); }
+  else if (e.key === 'ArrowLeft') { setPlaying(false); go(cur - 1); }
+  else if (e.key === ' ') { e.preventDefault(); setPlaying(!playing); }
+});
+window.addEventListener('resize', () => focusOn(STEPS[cur].focus, STEPS[cur].alsoFocus));
+
+go(0);
+</script>
+</body>
+</html>
