@@ -354,7 +354,7 @@ There is no frontend test runner. The old `Waterfall.test.jsx` was removed along
 
 ## 10. Known issues and gaps
 
-1. `UrlValidator` rejects `localhost` URLs as `INVALID_URL` before the address check runs, so `BLOCKED_TARGET` only appears for public hostnames that resolve to private IPs. Both `/api/analyze` and `/api/compare` run this check before any TCP/TLS connection.
+1. `UrlValidator` accepts only the scheme's standard port (80/443), so a URL like `http://localhost:3000` is rejected as `INVALID_URL` before the address check runs. `http://localhost/` reaches the check and returns `BLOCKED_TARGET`. Both `/api/analyze` and `/api/compare` run the address check before any TCP/TLS connection.
 2. There's no request cancellation. Switching tabs mid-request discards the result.
 3. There's no CORS on the backend, so you need a same-origin deploy or a proxy.
 4. Fonts load from Google Fonts. Self-host them for offline or privacy-sensitive deploys.
