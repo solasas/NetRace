@@ -14,7 +14,8 @@ import java.time.Duration;
  * <p>
  * allowPrivateTargets defaults to false: this project fetches
  * arbitrary user-supplied URLs server-side (see docs/security.md), so
- * by default AnalysisService and HttpAnalyzer refuse any target that
+ * by default AnalysisService, ComparisonService and HttpAnalyzer refuse
+ * any target that
  * resolves to a loopback, private, link-local, or otherwise reserved
  * address. Setting it true disables that check entirely for every
  * request this instance handles - only appropriate for a controlled

@@ -354,11 +354,10 @@ There is no frontend test runner. The old `Waterfall.test.jsx` was removed along
 
 ## 10. Known issues and gaps
 
-1. **Backend:** `/api/compare` doesn't run the SSRF check on its DNS/TCP/TLS probes, unlike `/api/analyze`. Only the HTTP step is guarded.
-2. `UrlValidator` rejects `localhost` URLs as `INVALID_URL` before the address check runs, so `BLOCKED_TARGET` only appears for public hostnames that resolve to private IPs.
-3. There's no request cancellation. Switching tabs mid-request discards the result.
-4. There's no CORS on the backend, so you need a same-origin deploy or a proxy.
-5. Fonts load from Google Fonts. Self-host them for offline or privacy-sensitive deploys.
+1. `UrlValidator` rejects `localhost` URLs as `INVALID_URL` before the address check runs, so `BLOCKED_TARGET` only appears for public hostnames that resolve to private IPs. Both `/api/analyze` and `/api/compare` run this check before any TCP/TLS connection.
+2. There's no request cancellation. Switching tabs mid-request discards the result.
+3. There's no CORS on the backend, so you need a same-origin deploy or a proxy.
+4. Fonts load from Google Fonts. Self-host them for offline or privacy-sensitive deploys.
 
 ---
 
