@@ -5,6 +5,7 @@ import com.netrace.backend.analyzer.DnsAnalyzer;
 import com.netrace.backend.analyzer.HttpAnalyzer;
 import com.netrace.backend.analyzer.TcpAnalyzer;
 import com.netrace.backend.analyzer.TlsAnalyzer;
+import com.netrace.backend.config.AnalyzerProperties;
 import com.netrace.backend.dto.CompareRequest;
 import com.netrace.backend.dto.CompareResponse;
 import com.netrace.backend.dto.CompareResult;
@@ -15,13 +16,13 @@ import com.netrace.backend.dto.PhaseResult;
 import com.netrace.backend.dto.TcpResult;
 import com.netrace.backend.dto.TlsMetadata;
 import com.netrace.backend.dto.TlsResult;
+import com.netrace.backend.security.SsrfGuard;
 import com.netrace.backend.validation.UrlValidator;
 import org.springframework.stereotype.Service;
 
-import java.net.InetAddress;
 import java.net.URI;
-import java.net.UnknownHostException;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 
@@ -45,6 +46,12 @@ import java.util.concurrent.ExecutorService;
  * thread pool (ComparisonConfig.comparisonExecutor) rather than
  * sequentially (slow for no reason) or one thread per URL with no cap
  * (unbounded concurrency).
+ * <p>
+ * Like AnalysisService, every address DnsAnalyzer resolves is checked
+ * against SsrfGuard (unless allowPrivateTargets is set) before TCP/TLS
+ * run; a blocked address ends that URL with errorCode BLOCKED_TARGET
+ * and only its DNS result, without any connection being opened. See
+ * docs/security.md.
  */
 @Service
 public class ComparisonService {
@@ -55,6 +62,7 @@ public class ComparisonService {
     private final TlsAnalyzer tlsAnalyzer;
     private final HttpAnalyzer httpAnalyzer;
     private final ExecutorService executor;
+    private final boolean allowPrivateTargets;
 
     public ComparisonService(
             UrlValidator urlValidator,
@@ -62,13 +70,15 @@ public class ComparisonService {
             TcpAnalyzer tcpAnalyzer,
             TlsAnalyzer tlsAnalyzer,
             HttpAnalyzer httpAnalyzer,
-            ExecutorService comparisonExecutor) {
+            ExecutorService comparisonExecutor,
+            AnalyzerProperties analyzerProperties) {
         this.urlValidator = urlValidator;
         this.dnsAnalyzer = dnsAnalyzer;
         this.tcpAnalyzer = tcpAnalyzer;
         this.tlsAnalyzer = tlsAnalyzer;
         this.httpAnalyzer = httpAnalyzer;
         this.executor = comparisonExecutor;
+        this.allowPrivateTargets = analyzerProperties.allowPrivateTargets();
     }
 
     public CompareResponse compare(CompareRequest request) {
@@ -98,6 +108,17 @@ public class ComparisonService {
         } catch (AnalysisException e) {
             // DNS failed; TCP/TLS/HTTP cannot proceed, so report this as final failure
             return CompareResult.failureWithPartialResults(url, e.reason().name(), e.getMessage(), null, null, null);
+        }
+
+        // Same SSRF check AnalysisService applies: refuse before TCP/TLS
+        // ever connect to a private, loopback, or link-local address.
+        // HttpAnalyzer re-checks independently for the HTTP step.
+        Optional<String> blockedIp = firstBlockedIp(dns);
+        if (blockedIp.isPresent()) {
+            return CompareResult.failureWithPartialResults(url, "BLOCKED_TARGET",
+                    "Refusing to analyze " + dns.hostname()
+                            + ": resolves to a private or reserved address (" + blockedIp.get() + ")",
+                    dns, null, null);
         }
 
         // Run TCP on the resolved address - capture result even on failure
@@ -140,6 +161,14 @@ public class ComparisonService {
                 metadata.resolvedIpv6(),
                 dnsPhase.durationMs(),
                 true);
+    }
+
+    private Optional<String> firstBlockedIp(DnsResult dns) {
+        if (allowPrivateTargets) {
+            return Optional.empty();
+        }
+        return SsrfGuard.firstBlockedLiteral(dns.resolvedIpv4())
+                .or(() -> SsrfGuard.firstBlockedLiteral(dns.resolvedIpv6()));
     }
 
     private TcpResult runTcp(String resolvedIp, int port) {

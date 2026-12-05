@@ -45,10 +45,10 @@ Both of the latter two behaviors are locked in by dedicated tests (`doesNotMisin
 
 The analyzer never connects to a single address that isn't reused everywhere else (see [docs/measurement.md](measurement.md)): `DnsAnalyzer`/`TcpAnalyzer`/`TlsAnalyzer` use one dedicated resolution, and `HttpAnalyzer`'s real request performs its own, entirely separate resolution internally. Both paths are independently guarded:
 
-- **`AnalysisService`** validates every address `DnsAnalyzer` resolves before `TcpAnalyzer`/`TlsAnalyzer` ever run.
+- **`AnalysisService`** (`/api/analyze`) and **`ComparisonService`** (`/api/compare`) both validate every address `DnsAnalyzer` resolves before `TcpAnalyzer`/`TlsAnalyzer` ever run, through the shared `SsrfGuard.firstBlockedLiteral` helper.
 - **`HttpAnalyzer`** performs its own resolution and validation immediately before *every* request it sends - the original URL, and every redirect target (see below) - since it does not reuse `DnsAnalyzer`'s result.
 
-A blocked target surfaces as `AnalysisException.Reason.BLOCKED_TARGET`, mapped to `400 Bad Request` with `error: "BLOCKED_TARGET"`.
+A blocked target surfaces as `AnalysisException.Reason.BLOCKED_TARGET`, mapped to `400 Bad Request` with `error: "BLOCKED_TARGET"`. On `/api/compare` one blocked URL doesn't fail the whole batch: that URL's `CompareResult` comes back with `success: false`, `errorCode: "BLOCKED_TARGET"` and only its `dns` result (no TCP/TLS/HTTP is attempted), while the other URLs are analyzed normally.
 
 ### Redirects
 
@@ -84,5 +84,6 @@ Documented deliberately, not silently:
 - `SsrfGuardTest` - every blocked category from the table above, real public addresses just outside each range (to catch off-by-one boundary errors), and the alternate-representation findings above.
 - `HttpAnalyzerSsrfTest` - end-to-end through `HttpAnalyzer`: a direct request to loopback and to the cloud metadata address blocked by the real (production) guard with no server needed; a redirect target rejected even when the initial hop passed (proving per-hop revalidation, not just an initial check); a redirect to a non-`http(s)` scheme rejected; a redirect to a non-standard port rejected; exceeding `max-redirects` failing cleanly; `allow-private-targets=true` bypassing both the address and port guards as designed.
 - `AnalysisServiceTest` - a DNS resolution landing on a private address is blocked before TCP/TLS ever run, and `allowPrivateTargets` bypasses it.
+- `ComparisonServiceTest` - the same for `/api/compare`: a private address among the resolved IPs yields a `BLOCKED_TARGET` result with no TCP/TLS/HTTP call, and `allowPrivateTargets` bypasses it.
 - `UrlValidatorTest` - an explicit port matching the scheme's standard port is accepted; any other explicit port, including the *other* scheme's standard port, is rejected.
 - `AnalyzeEndpointIntegrationTest` - `blocksALocalHttpUrlAsAnSsrfTarget` and `rejectsAUrlWithANonStandardPort` prove both guards are wired through the *real* Spring stack end-to-end (controller → service → analyzer), not just at the unit level.

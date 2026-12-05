@@ -4,6 +4,8 @@ import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.List;
+import java.util.Optional;
 
 /**
  * Classifies an already-resolved IP address as safe or unsafe to make
@@ -30,11 +32,38 @@ import java.net.UnknownHostException;
  * classifies one already-resolved address; it does not by itself close
  * gaps like DNS rebinding or redirect-based bypasses - those are
  * addressed, with disclosed limits, at the call sites that use it
- * (AnalysisService and HttpAnalyzer).
+ * (AnalysisService, ComparisonService and HttpAnalyzer).
  */
 public final class SsrfGuard {
 
     private SsrfGuard() {
+    }
+
+    /**
+     * Returns the first entry of ips that isBlocked rejects, or empty if
+     * every one is allowed. Shared by AnalysisService and
+     * ComparisonService, which both check every address DnsAnalyzer
+     * resolved before their TCP/TLS probes run.
+     * <p>
+     * Each entry must be a literal IP in getHostAddress() form (as
+     * DnsAnalyzer reports them), so parsing it here is a local string
+     * parse - never a second DNS lookup.
+     */
+    public static Optional<String> firstBlockedLiteral(List<String> ips) {
+        for (String ip : ips) {
+            if (isBlocked(parseLiteralIp(ip))) {
+                return Optional.of(ip);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static InetAddress parseLiteralIp(String ip) {
+        try {
+            return InetAddress.getByName(ip);
+        } catch (UnknownHostException e) {
+            throw new IllegalStateException("Not a literal IP address: " + ip, e);
+        }
     }
 
     public static boolean isBlocked(InetAddress address) {

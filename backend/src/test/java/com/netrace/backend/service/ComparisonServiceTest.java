@@ -5,6 +5,7 @@ import com.netrace.backend.analyzer.DnsAnalyzer;
 import com.netrace.backend.analyzer.HttpAnalyzer;
 import com.netrace.backend.analyzer.TcpAnalyzer;
 import com.netrace.backend.analyzer.TlsAnalyzer;
+import com.netrace.backend.config.AnalyzerProperties;
 import com.netrace.backend.dto.CompareRequest;
 import com.netrace.backend.dto.CompareResult;
 import com.netrace.backend.dto.DnsMetadata;
@@ -20,11 +21,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.util.unit.DataSize;
+
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -56,7 +62,14 @@ class ComparisonServiceTest {
     }
 
     private ComparisonService service() {
-        return new ComparisonService(urlValidator, dnsAnalyzer, tcpAnalyzer, tlsAnalyzer, httpAnalyzer, executor);
+        return service(false);
+    }
+
+    private ComparisonService service(boolean allowPrivateTargets) {
+        AnalyzerProperties properties = new AnalyzerProperties(
+                Duration.ofSeconds(5), Duration.ofSeconds(10), DataSize.ofMegabytes(10),
+                5, allowPrivateTargets);
+        return new ComparisonService(urlValidator, dnsAnalyzer, tcpAnalyzer, tlsAnalyzer, httpAnalyzer, executor, properties);
     }
 
     private static HttpResult httpResult(String url, int statusCode, long totalTimeMs, String protocol) {
@@ -188,5 +201,42 @@ class ComparisonServiceTest {
         assertThat(results.get(0).dns()).isNotNull();
         assertThat(results.get(0).tcp()).isNotNull();
         assertThat(results.get(0).tls()).isNull();
+    }
+
+    @Test
+    void blocksAUrlResolvingToAPrivateAddressBeforeAnyConnection() {
+        String url = "https://internal.example.com";
+        when(urlValidator.isValid(url)).thenReturn(true);
+        when(dnsAnalyzer.analyze(url)).thenReturn(PhaseResult.success("DNS", 10L,
+                new DnsMetadata("internal.example.com", List.of("93.184.216.34"), List.of("fd00::1"))));
+
+        List<CompareResult> results = service().compare(new CompareRequest(List.of(url))).results();
+
+        CompareResult result = results.get(0);
+        assertThat(result.success()).isFalse();
+        assertThat(result.errorCode()).isEqualTo("BLOCKED_TARGET");
+        assertThat(result.error()).isEqualTo("Refusing to analyze internal.example.com: "
+                + "resolves to a private or reserved address (fd00::1)");
+        assertThat(result.dns()).isNotNull();
+        assertThat(result.tcp()).isNull();
+        assertThat(result.tls()).isNull();
+        verify(tcpAnalyzer, never()).analyze(anyString(), anyInt());
+        verify(tlsAnalyzer, never()).analyze(anyString(), anyString(), anyInt());
+        verify(httpAnalyzer, never()).analyze(anyString());
+    }
+
+    @Test
+    void allowPrivateTargetsLetsAPrivateAddressProceed() {
+        String url = "http://internal.example.com";
+        when(urlValidator.isValid(url)).thenReturn(true);
+        when(dnsAnalyzer.analyze(url)).thenReturn(dnsSuccess("internal.example.com", "127.0.0.1"));
+        when(tcpAnalyzer.analyze("127.0.0.1", 80)).thenReturn(PhaseResult.success("TCP", 5L, new TcpMetadata("127.0.0.1", 80)));
+        when(httpAnalyzer.analyze(url)).thenReturn(httpResult(url, 200, 30L, "HTTP/1.1"));
+
+        List<CompareResult> results = service(true).compare(new CompareRequest(List.of(url))).results();
+
+        assertThat(results.get(0).success()).isTrue();
+        assertThat(results.get(0).errorCode()).isNull();
+        assertThat(results.get(0).tcp()).isNotNull();
     }
 }

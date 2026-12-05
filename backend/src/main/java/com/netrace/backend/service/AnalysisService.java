@@ -23,9 +23,7 @@ import com.netrace.backend.security.SsrfGuard;
 import com.netrace.backend.validation.UrlValidator;
 import org.springframework.stereotype.Service;
 
-import java.net.InetAddress;
 import java.net.URI;
-import java.net.UnknownHostException;
 import java.util.List;
 
 /**
@@ -129,25 +127,14 @@ public class AnalysisService {
     }
 
     private void rejectIfAnyBlocked(String hostname, List<String> ips) {
-        for (String ip : ips) {
-            if (!allowPrivateTargets && SsrfGuard.isBlocked(parseLiteralIp(ip))) {
-                throw new AnalysisException(AnalysisException.Reason.BLOCKED_TARGET,
-                        "Refusing to analyze " + hostname
-                                + ": resolves to a private or reserved address (" + ip + ")", null);
-            }
+        if (allowPrivateTargets) {
+            return;
         }
-    }
-
-    // resolvedIpv4/resolvedIpv6 entries are always the literal
-    // getHostAddress() form of an address DnsAnalyzer already
-    // resolved, so re-parsing them here is a local, non-blocking
-    // string parse - never a second DNS lookup.
-    private static InetAddress parseLiteralIp(String ip) {
-        try {
-            return InetAddress.getByName(ip);
-        } catch (UnknownHostException e) {
-            throw new IllegalStateException("Not a literal IP address: " + ip, e);
-        }
+        SsrfGuard.firstBlockedLiteral(ips).ifPresent(ip -> {
+            throw new AnalysisException(AnalysisException.Reason.BLOCKED_TARGET,
+                    "Refusing to analyze " + hostname
+                            + ": resolves to a private or reserved address (" + ip + ")", null);
+        });
     }
 
     // Prefers IPv4 when both families are available. DnsAnalyzer
