@@ -35,7 +35,7 @@ const HINTS = {
   DNS_FAILURE: 'The hostname didn’t resolve to any address, so nothing was connected.',
   CONNECTION_FAILURE: 'The host resolved, but a connection to it couldn’t be completed.',
   TIMEOUT: 'Netrace waits 5 s to connect and 10 s for the request before giving up.',
-  INVALID_URL: 'Only http and https URLs with a valid host and port can be traced.',
+  INVALID_URL: 'Only http and https URLs on their standard port (80 or 443) can be traced.',
   INVALID_RESPONSE: 'The host answered, but not with a usable HTTP response.',
   VALIDATION_FAILED: 'The request didn’t pass the server’s checks.',
   ANALYSIS_FAILED: 'Something unexpected happened on the server. Trying again may work.',
