@@ -34,6 +34,8 @@ class AnalyzeResponseTest {
                           "downloadMs": 23,
                           "bodyTruncated": false,
                           "totalTimeMs": 123,
+                          "responseSizeBytes": 0,
+                          "redirectCount": 0,
                           "probes": {
                             "dns": {
                               "hostname": "example.com",
@@ -92,6 +94,8 @@ class AnalyzeResponseTest {
                   "downloadMs": 87,
                   "bodyTruncated": false,
                   "totalTimeMs": 987,
+                  "responseSizeBytes": 0,
+                  "redirectCount": 0,
                   "probes": {
                     "dns": {
                       "hostname": "example.com",

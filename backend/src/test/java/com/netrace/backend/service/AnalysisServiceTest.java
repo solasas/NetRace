@@ -98,7 +98,7 @@ class AnalysisServiceTest {
         Probes expectedProbes = new Probes(expectedDns, expectedTcp, expectedTls);
         assertThat(actual)
                 .isEqualTo(new AnalyzeResponse(
-                        url, 200, "HTTP/2", 1234L, "text/html", 30L, 12L, false, 42L, expectedProbes));
+                        url, 200, "HTTP/2", 1234L, "text/html", 30L, 12L, false, 42L, expectedProbes, 1234L, 0));
     }
 
     @Test

@@ -202,7 +202,9 @@ public class AnalysisService {
                 http.downloadMs(),
                 http.bodyTruncated(),
                 http.totalTimeMs(),
-                probes);
+                probes,
+                http.responseSizeBytes(),
+                http.redirectCount());
     }
 
     private static AnalysisException tcpFailure(String host, int port, TcpFailureReason reason) {
