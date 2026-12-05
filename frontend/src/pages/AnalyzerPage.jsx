@@ -1,15 +1,13 @@
 import { useState } from 'react'
-import AnalysisSummary from '../components/AnalysisSummary'
-import Button from '../components/Button'
-import DnsDetails from '../components/DnsDetails'
-import ErrorMessage from '../components/ErrorMessage'
-import HttpDetails from '../components/HttpDetails'
-import LoadingState from '../components/LoadingState'
-import TcpDetails from '../components/TcpDetails'
-import TextInput from '../components/TextInput'
-import TlsDetails from '../components/TlsDetails'
-import Waterfall from '../components/Waterfall'
-import { buildTimingPhases } from '../types/TimingPhase'
+import ErrorPanel from '../components/ErrorPanel'
+import UrlField, { FieldError } from '../components/UrlField'
+import IdlePreview from '../components/analyze/IdlePreview'
+import PhaseSheets from '../components/analyze/PhaseSheets'
+import Readout from '../components/analyze/Readout'
+import TimingTrace from '../components/analyze/TimingTrace'
+import TracingState from '../components/analyze/TracingState'
+import { Arrow, PageNote, PrimaryButton, SectionHeader } from '../components/primitives'
+import { normalizeAnalysis, observedStamp } from '../lib/trace'
 import { AnalysisError, analyzeUrl } from '../services/analyzeService'
 import { friendlyHeadline } from '../utils/errorMessages'
 import { urlValidationMessage } from '../utils/urlValidation'
@@ -22,30 +20,26 @@ const STATUS = {
 }
 
 const EXAMPLE_URL = 'https://example.com'
+const VALIDATION_ID = 'analyze-url-error'
 
 function AnalyzerPage() {
   const [url, setUrl] = useState('')
   const [touched, setTouched] = useState(false)
   const [status, setStatus] = useState(STATUS.IDLE)
   const [submittedUrl, setSubmittedUrl] = useState(null)
-  const [result, setResult] = useState(null)
+  const [trace, setTrace] = useState(null)
+  const [observedAt, setObservedAt] = useState(null)
   const [error, setError] = useState(null)
 
   const isLoading = status === STATUS.LOADING
   const trimmedUrl = url.trim()
-  const currentValidationMessage = touched ? urlValidationMessage(trimmedUrl) : null
+  const validationMessage = touched ? urlValidationMessage(trimmedUrl) : null
 
   async function handleSubmit(e) {
     e.preventDefault()
-    if (isLoading) {
-      return
-    }
+    if (isLoading) return
     setTouched(true)
-
-    const message = urlValidationMessage(trimmedUrl)
-    if (message) {
-      return
-    }
+    if (urlValidationMessage(trimmedUrl)) return
 
     setStatus(STATUS.LOADING)
     setSubmittedUrl(trimmedUrl)
@@ -53,11 +47,17 @@ function AnalyzerPage() {
 
     try {
       const data = await analyzeUrl(trimmedUrl)
-      setResult(data)
+      setTrace(normalizeAnalysis(data, trimmedUrl))
+      setObservedAt(new Date())
       setStatus(STATUS.SUCCESS)
     } catch (err) {
       const errorCode = err instanceof AnalysisError ? err.errorCode : null
-      setError({ headline: friendlyHeadline(errorCode, err.message), message: err.message })
+      setError({
+        headline: friendlyHeadline(errorCode, err.message),
+        message: err.message,
+        errorCode,
+        status: err instanceof AnalysisError ? err.status : null,
+      })
       setStatus(STATUS.ERROR)
     }
   }
@@ -73,74 +73,102 @@ function AnalyzerPage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-8 px-4 py-16">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-3xl font-semibold text-slate-900">Netrace</h1>
-        <p className="text-slate-600">
-          Enter a public HTTP or HTTPS URL to analyze its observed network
-          performance — DNS, TCP, TLS, and request timing.
+    <main className="mx-auto flex max-w-6xl flex-col gap-12 px-4 py-14 sm:px-6">
+      <header className="flex flex-col gap-4">
+        <h1 className="text-[clamp(2.25rem,5vw,3.5rem)] font-bold leading-[1.02] tracking-[-0.035em]">
+          What happens between you and a URL.
+        </h1>
+        <p className="max-w-2xl text-lg leading-relaxed text-muted">
+          Netrace resolves, connects, handshakes and requests — then shows you each phase as it was
+          observed once, from our server.
         </p>
       </header>
 
-      <div className="flex flex-col gap-2">
-        <form className="flex flex-col gap-3 sm:flex-row" onSubmit={handleSubmit}>
-          <TextInput
-            type="url"
-            placeholder="https://example.com"
+      <div className="-mt-2 flex flex-col gap-3">
+        <form className="flex flex-col gap-3 sm:flex-row" onSubmit={handleSubmit} noValidate>
+          <UrlField
+            prefix="GET"
+            placeholder="https://…"
+            aria-label="URL to trace"
+            aria-describedby={validationMessage ? VALIDATION_ID : undefined}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             onBlur={() => setTouched(true)}
             onClear={handleClear}
             disabled={isLoading}
-            invalid={Boolean(currentValidationMessage)}
-            aria-invalid={Boolean(currentValidationMessage)}
+            invalid={Boolean(validationMessage)}
           />
-          <Button type="submit" disabled={isLoading}>
-            {isLoading ? 'Analyzing…' : 'Analyze'}
-          </Button>
+          <PrimaryButton type="submit" disabled={isLoading} className="h-14 px-8 text-base">
+            {isLoading ? 'Tracing…' : (
+              <>
+                Run trace <Arrow />
+              </>
+            )}
+          </PrimaryButton>
         </form>
 
-        <div className="flex items-center justify-between gap-3 text-xs">
-          {currentValidationMessage ? (
-            <p className="text-red-600">{currentValidationMessage}</p>
-          ) : (
-            <span />
-          )}
-          <button
-            type="button"
-            onClick={handleUseExample}
-            className="shrink-0 text-indigo-600 hover:underline"
-          >
-            Try {EXAMPLE_URL}
-          </button>
-        </div>
+        {validationMessage ? (
+          <FieldError id={VALIDATION_ID}>{validationMessage}</FieldError>
+        ) : status === STATUS.IDLE ? (
+          <p className="text-[15px] text-muted">
+            Nothing to try?{' '}
+            <button
+              type="button"
+              onClick={handleUseExample}
+              className="font-mono text-ink underline underline-offset-4 hover:text-accent"
+            >
+              Trace {EXAMPLE_URL}
+            </button>
+          </p>
+        ) : (
+          <p className="font-mono text-[13px] text-muted">
+            DNS → address check → TCP → TLS → HTTP, up to 5 redirects
+          </p>
+        )}
       </div>
 
-      {status === STATUS.LOADING && <LoadingState url={submittedUrl} />}
-      {status === STATUS.ERROR && error && (
-        <ErrorMessage headline={error.headline} message={error.message} />
+      {status === STATUS.IDLE && (
+        <div className="border-t border-dashed border-faint/60 pt-8">
+          <IdlePreview />
+        </div>
       )}
-      {status === STATUS.SUCCESS && result && (
+
+      {status === STATUS.LOADING && <TracingState url={submittedUrl} />}
+
+      {status === STATUS.ERROR && error && (
+        <ErrorPanel
+          headline={error.headline}
+          message={error.message}
+          errorCode={error.errorCode}
+          status={error.status}
+        />
+      )}
+
+      {status === STATUS.SUCCESS && trace && (
         <>
-          <AnalysisSummary url={submittedUrl} result={result} />
-          <Waterfall phases={buildTimingPhases(result)} />
-          <DnsDetails dns={result.probes?.dns} />
-          {result.probes?.tcp && (
-            <TcpDetails
-              host={result.probes.tcp.host}
-              port={result.probes.tcp.port}
-              durationMs={result.probes.tcp.durationMs}
+          <section className="flex flex-col gap-5">
+            <SectionHeader
+              index="01"
+              title="Readout"
+              meta={`observed ${observedStamp(observedAt)} · submitted ${submittedUrl}`}
             />
-          )}
-          <TlsDetails tls={result.probes?.tls} />
-          <HttpDetails
-            statusCode={result.statusCode}
-            protocol={result.protocol}
-            ttfbMs={result.ttfbMs}
-            downloadMs={result.downloadMs}
-            contentType={result.contentType}
-            contentLength={result.contentLength}
-          />
+            <Readout trace={trace} />
+          </section>
+
+          <section className="flex flex-col gap-5">
+            <SectionHeader index="02" title="Timing trace" meta={<span className="font-sans text-sm">Select a lane for its details</span>} />
+            <TimingTrace key={submittedUrl + observedAt.getTime()} trace={trace} />
+          </section>
+
+          <section className="flex flex-col gap-5">
+            <SectionHeader index="03" title="Phase sheets" />
+            <PhaseSheets trace={trace} />
+          </section>
+
+          <PageNote>
+            One observation from one location at one moment. Run it again and the numbers will move —
+            treat them as a reading, not a ranking.
+          </PageNote>
         </>
       )}
     </main>
