@@ -1,15 +1,6 @@
+// Same mark as the favicon, so the tab icon and the header always match.
 function Logo() {
-  return (
-    <svg width="30" height="16" viewBox="0 0 30 16" fill="none" aria-hidden="true">
-      <path
-        d="M1 13h5V3h3v10h4V6h3v7h4v-4h2v4h6"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="square"
-        strokeLinejoin="miter"
-      />
-    </svg>
-  )
+  return <img src="/favicon.svg" alt="" aria-hidden="true" width="28" height="28" className="h-7 w-7" />
 }
 
 const TABS = [
