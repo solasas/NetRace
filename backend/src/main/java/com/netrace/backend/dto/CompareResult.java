@@ -12,6 +12,11 @@ package com.netrace.backend.dto;
  * (see docs/measurement.md) - not a synthetic or averaged figure, and
  * not a claim that one URL is objectively faster than another based on
  * this one observation.
+ * <p>
+ * ttfbMs/downloadMs split totalTimeMs exactly as in AnalyzeResponse
+ * (null on failure). errorCode is the same machine-readable code
+ * /api/analyze would return for this failure (e.g. DNS_FAILURE,
+ * INVALID_URL), null on success.
  */
 public record CompareResult(
         String url,
@@ -19,21 +24,30 @@ public record CompareResult(
         Integer statusCode,
         String protocol,
         Long totalTimeMs,
+        Long ttfbMs,
+        Long downloadMs,
         String error,
+        String errorCode,
         DnsResult dns,
         TcpResult tcp,
         TlsResult tls
 ) {
 
     public static CompareResult success(String url, HttpResult result, DnsResult dns, TcpResult tcp, TlsResult tls) {
-        return new CompareResult(url, true, result.statusCode(), result.protocol(), result.totalTimeMs(), null, dns, tcp, tls);
+        return new CompareResult(url, true, result.statusCode(), result.protocol(), result.totalTimeMs(),
+                result.ttfbMs(), result.downloadMs(), null, null, dns, tcp, tls);
     }
 
     public static CompareResult failure(String url, String error) {
-        return new CompareResult(url, false, null, null, null, error, null, null, null);
+        return failure(url, null, error);
     }
 
-    public static CompareResult failureWithPartialResults(String url, String error, DnsResult dns, TcpResult tcp, TlsResult tls) {
-        return new CompareResult(url, false, null, null, null, error, dns, tcp, tls);
+    public static CompareResult failure(String url, String errorCode, String error) {
+        return new CompareResult(url, false, null, null, null, null, null, error, errorCode, null, null, null);
+    }
+
+    public static CompareResult failureWithPartialResults(
+            String url, String errorCode, String error, DnsResult dns, TcpResult tcp, TlsResult tls) {
+        return new CompareResult(url, false, null, null, null, null, null, error, errorCode, dns, tcp, tls);
     }
 }

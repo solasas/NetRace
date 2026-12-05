@@ -85,7 +85,7 @@ public class ComparisonService {
 
     private CompareResult analyzeOne(String url) {
         if (!urlValidator.isValid(url)) {
-            return CompareResult.failure(url, "Not a valid http/https URL: " + url);
+            return CompareResult.failure(url, "INVALID_URL", "Not a valid http/https URL: " + url);
         }
 
         DnsResult dns = null;
@@ -97,7 +97,7 @@ public class ComparisonService {
             dns = runDns(url);
         } catch (AnalysisException e) {
             // DNS failed; TCP/TLS/HTTP cannot proceed, so report this as final failure
-            return CompareResult.failureWithPartialResults(url, e.getMessage(), null, null, null);
+            return CompareResult.failureWithPartialResults(url, e.reason().name(), e.getMessage(), null, null, null);
         }
 
         // Run TCP on the resolved address - capture result even on failure
@@ -108,7 +108,7 @@ public class ComparisonService {
         } catch (IllegalArgumentException e) {
             // Invalid port: shouldn't happen since UrlValidator already checked,
             // but report it if it does
-            return CompareResult.failureWithPartialResults(url, "Invalid port: " + port, dns, null, null);
+            return CompareResult.failureWithPartialResults(url, "INVALID_URL", "Invalid port: " + port, dns, null, null);
         }
 
         // For HTTPS, run TLS on the resolved address - capture result even on failure
@@ -117,7 +117,7 @@ public class ComparisonService {
                 tls = runTls(dns.hostname(), resolvedIp, port);
             } catch (IllegalArgumentException e) {
                 // Invalid port; shouldn't happen but report if it does
-                return CompareResult.failureWithPartialResults(url, "Invalid port: " + port, dns, tcp, null);
+                return CompareResult.failureWithPartialResults(url, "INVALID_URL", "Invalid port: " + port, dns, tcp, null);
             }
         }
 
@@ -127,7 +127,7 @@ public class ComparisonService {
             return CompareResult.success(url, httpResult, dns, tcp, tls);
         } catch (AnalysisException e) {
             // HTTP failed; return partial results with DNS/TCP/TLS info
-            return CompareResult.failureWithPartialResults(url, e.getMessage(), dns, tcp, tls);
+            return CompareResult.failureWithPartialResults(url, e.reason().name(), e.getMessage(), dns, tcp, tls);
         }
     }
 
